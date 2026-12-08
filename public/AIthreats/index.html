@@ -81,7 +81,7 @@ textarea:focus,select:focus{border-color:var(--amber);outline:none}
 .cv-help{position:absolute;left:8px;bottom:6px;font-size:11px;color:#6b7383;pointer-events:none}
 .cv-tip{position:absolute;display:none;pointer-events:none;background:rgba(8,9,13,.95);border:1px solid #2e3442;border-radius:5px;padding:6px 8px;font-size:12px;max-width:300px;color:#e3e7ee;line-height:1.45}
 .cv-dim{color:#8f97a6}
-.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}.sw.sw-lv{border-radius:1px;vertical-align:baseline}
 .dchips{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:12px}
 .dchip{display:flex;flex-direction:column;gap:1px;padding:8px 12px;background:var(--asphalt);border:1px solid #2c2822;border-left:3px solid var(--accent);border-radius:4px;color:var(--text);text-decoration:none;font-size:13px}
 .dchip b{font-family:var(--head);color:var(--paper);font-size:14px}.dchip span{color:var(--mist)}.dchip em{font-style:normal;color:var(--amber)}
@@ -295,6 +295,7 @@ function City(host, opt) {
   let W = 0, H = 0, dpr = 1, z = 1, ox = 0, oy = 0, touched = false, dirty = true, raf = 0, hov = null, inside = false, labels = false, hovSign = null;
   let cby = opt.hasCase() ? "case" : "family";
   const LOT = 1.4, PAD = 0.75, ST = 1.9, HU = 0.62, C = 30, SN = 17, HZ = 36;
+  const LH = [0, 0.35, 0.9, 2.1]; // building height by maturity level; prevalence adds on top
   const maxEv = Math.max(1, ...D.stats.map(s => +s.evidence_rows));
   const ds = fams.map(f => {
     const ts = D.types.filter(t => t.family === f).map(t => ({ t, s: stat[t.type_id] }))
@@ -316,7 +317,7 @@ function City(host, opt) {
     d.ts.forEach(({ t, s }, k) => {
       const c = k % d.cols, r = Math.floor(k / d.cols), ev = +s.evidence_rows;
       const w = ev ? LOT * (0.36 + 0.42 * Math.sqrt(ev / maxEv)) : LOT * 0.62;
-      B.push({ t, s, f: d.f, x: d.x + PAD + c * LOT + (LOT - w) / 2, y: d.y + PAD + r * LOT + (LOT - w) / 2, w, h: ev ? Math.max(0.25, score(s) * HU) : 0, lit: +s.rows ? 0.12 + 0.78 * ev / +s.rows : 0, i: B.length });
+      B.push({ t, s, f: d.f, x: d.x + PAD + c * LOT + (LOT - w) / 2, y: d.y + PAD + r * LOT + (LOT - w) / 2, w, h: ev ? Math.max(0.25, LH[LVI(s)] + PB(s) * HU) : 0, lit: +s.rows ? 0.12 + 0.78 * ev / +s.rows : 0, i: B.length });
     });
   });
   B.sort((a, b) => (a.x + a.y + a.w) - (b.x + b.y + b.w));
@@ -366,9 +367,10 @@ function City(host, opt) {
       b.hull = L; return;
     }
     const T = [P(x, y, h), P(x1, y, h), P(x1, y1, h), P(x, y1, h)];
-    poly(g, [P(x, y1), P(x1, y1), P(x1, y1, h), P(x, y1, h)], sh(base, .5)); poly(g, [P(x1, y), P(x1, y1), P(x1, y1, h), P(x1, y, h)], sh(base, .32));
-    if (z > 0.55) { win(g, b, x, y1, x1, y1, h, 0, base !== DIM); win(g, b, x1, y, x1, y1, h, 1, base !== DIM); }
-    poly(g, T, sh(base, .9));
+    const mat = cby === "maturity";
+    poly(g, [P(x, y1), P(x1, y1), P(x1, y1, h), P(x, y1, h)], sh(base, mat ? .8 : .5)); poly(g, [P(x1, y), P(x1, y1), P(x1, y1, h), P(x1, y, h)], sh(base, mat ? .56 : .32));
+    if (z > 0.55) { win(g, b, x, y1, x1, y1, h, 0, !mat && base !== DIM); win(g, b, x1, y, x1, y1, h, 1, !mat && base !== DIM); }
+    poly(g, T, sh(base, mat ? 1 : .9));
     if ((cby === "family" || cby === "case") && TEX[b.f] && base !== DIM) hatch(g, T, TEX[b.f] === "cross", TEX[b.f] === "cross" ? "rgba(16,18,24,.5)" : null);
     const edge = hv ? "rgba(240,244,250,.95)" : "rgba(0,0,0,.6)";
     b.hull = [P(x, y, h), P(x1, y, h), P(x1, y, 0), P(x1, y1, 0), P(x, y1, 0), P(x, y1, h)];
@@ -376,7 +378,7 @@ function City(host, opt) {
     g.beginPath(); g.moveTo(...P(x1, y1)); g.lineTo(...P(x1, y1, h)); g.lineTo(...P(x1, y, h)); g.moveTo(...P(x1, y1, h)); g.lineTo(...P(x, y1, h));
     g.strokeStyle = hv ? edge : "rgba(0,0,0,.4)"; g.lineWidth = hv ? 1.2 : .7; g.stroke();
     if (st) mark(g, b, st);
-    else if (b.s.tentative) { g.setLineDash([3, 2]); poly(g, T, null, "#e0a040", 1.4); g.setLineDash([]); }
+    else if (b.s.tentative) { g.setLineDash([3, 2]); poly(g, T, null, mat ? "#f6f1e4" : "#e0a040", 1.4); g.setLineDash([]); }
   }
   function render() {
     const g = sx; g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -506,9 +508,9 @@ function City(host, opt) {
     let items;
     if (cby === "case") items = [["clear", "Clear risk from your answers: solid outline"], ["call", "Your call: dashed outline"], ["unsure", "Ruled unsure: dotted outline"], ["dim", "Not flagged, or ruled out: gray"]].map(([k, l]) => `<div><span class="mk mk-${k}"></span>${esc(l)}</div>`).join("");
     else if (cby === "family") items = fams.map(f => `<div>${sw(FAMC[f], TEX[f])}${esc(DIST[f].name + " · " + SHORT[f])}</div>`).join("");
-    else if (cby === "maturity") items = LV.map((n, i) => `<div>${sw(MATC[i])}${esc(n || "No documented case yet")}</div>`).join("");
+    else if (cby === "maturity") items = LV.map((n, i) => `<div><span class="sw sw-lv" style="background:${MATC[i]};height:${[3, 6, 10, 18][i]}px"></span>${esc(n || "No documented case yet")} (${B.filter(b => LVI(b.s) === i).length})</div>`).join("");
     else items = Object.keys(BRC).map(k => `<div>${sw(BRC[k])}${esc(k + ": " + BRN[k])}</div>`).join("");
-    host.querySelector("#cleg").innerHTML = `<details${legOpen ? " open" : ""} id="clegd"><summary>Legend</summary>${items}<details${legHow ? " open" : ""} id="chow"><summary>How to read a building</summary><div class="cv-enc">Height: how well documented, plus prevalence<br>Footprint: documented cases<br>Lit windows: share of rows that are evidence<br><span style="color:#ff5a4a">&#9679;</span> pulsing beacon: Prevalent<br><span style="color:#ffaa28">&#9679;</span> blinking beacon: prevalence pending review<br>Empty lot: no documented case yet; low blocks mean rows exist but none is evidence</div></details></details>`;
+    host.querySelector("#cleg").innerHTML = `<details${legOpen ? " open" : ""} id="clegd"><summary>Legend</summary>${items}<details${legHow ? " open" : ""} id="chow"><summary>How to read a building</summary><div class="cv-enc">Height: how well documented, plus prevalence<br>Footprint: documented cases<br>${cby === "maturity" ? "" : "Lit windows: share of rows that are evidence<br>"}<span style="color:#ff5a4a">&#9679;</span> pulsing beacon: Prevalent<br><span style="color:#ffaa28">&#9679;</span> blinking beacon: prevalence pending review<br>Empty lot: no documented case yet; low blocks mean rows exist but none is evidence</div></details></details>`;
     host.querySelector("#chow").ontoggle = e => { e.stopPropagation(); legHow = e.target.open; };
     host.querySelector("#clegd").ontoggle = e => { if (e.target.id === "clegd") legOpen = e.target.open; };
   }
@@ -542,7 +544,7 @@ const SHORT = { FRD: "Fraud", IO: "Influence ops", SUR: "Surveillance & targetin
 const TEX = { INC: "hatch", LOC: "cross" };
 const BRC = { A: "#2b77c9", B: "#c4561e", C: "#008e73", D: "#b27804" };
 const BRN = { A: "a user turns AI against others", B: "a user harms themself", C: "AI causes harm nobody intended", D: "attacks on the AI or platform" };
-const MATC = ["#3a3d45", "#7a3a30", "#a8473a", "#d9654a"];
+const MATC = ["#3a3d45", "#d55181", "#3987e5", "#c98500"];
 const DIST = G.districts;
 const STATE_LABEL = { clear: "Clear risk", call: "Your call", dim: "Not flagged", in: "Ruled in", out: "Ruled out", unsure: "Unsure", none: "" };
 const INIT = { politicians_regulators: "Politicians & regulators", academics: "Academics", ai_industry: "AI industry recommended" };
