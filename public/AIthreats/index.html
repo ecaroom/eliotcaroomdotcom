@@ -608,9 +608,9 @@ function renderStart() {
   const has = hasCase();
   $("#v-start").innerHTML = `<section class="start">
 <div class="art-frame hero"><picture><source media="(prefers-reduced-motion: reduce)" srcset="${ART.city}"><img src="${ART.city_anim}" alt="A night view of the city, one neighborhood per family of threats"></picture></div>
-<div class="start-txt"><h1>AI Detective Story: Identify AI risks for any product</h1>
-<h2 class="lede">An inventory and index tool for documented cases of language model misuse and misbehavior</h2>
-<p>Use this HTML intake to document your product attributes and determine what risks apply to it.</p>
+<div class="start-txt"><h1>AI Detective Story</h1>
+<h2 class="lede">Identify AI risks for any product</h2>
+<p>An inventory and index tool for documented cases of language model misuse and misbehavior. Use this HTML intake to document your product attributes and determine what risks apply to it.</p>
 <div class="note"><p>Please note: This form doesn't store your answers - on completion you download your data.</p>
 ${location.protocol === "file:" ? "" : `<p>If you prefer, <a href="${esc(location.pathname)}" download="ai-detective-story.html">download the HTML</a> and fill out the form locally.</p>`}</div>
 <div class="btns"><a class="btn pri" href="#/brief" id="st-new">${has ? "Change your answers" : "Open a case"}</a>${has ? `<a class="btn" href="#/city">Continue your case</a>` : ""}
