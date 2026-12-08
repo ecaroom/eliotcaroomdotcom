@@ -121,12 +121,20 @@ ol.spots{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:r
 .board{margin-top:22px;padding:12px 14px;border:1px dashed #3d3830;border-radius:4px}.board h2{margin:0 0 2px;font-size:16px}
 /* list */
 .list .seg{margin:0 0 14px}
-.lfam{margin:18px 0}.lfam h2{border-left:3px solid var(--accent);padding-left:10px;margin:0 0 6px}
-.lfam h2 a{color:var(--paper);text-decoration:none}.lfam h2 span{font-family:var(--sans);font-weight:400;font-size:13px;color:var(--pewter)}
-.lfam ol{list-style:none;margin:0;padding:0}
-.lrow{width:100%;display:grid;grid-template-columns:18px 64px minmax(0,1fr) 220px 110px 90px;gap:8px;align-items:center;text-align:left;font:inherit;font-size:14px;color:var(--text);background:none;border:0;border-bottom:1px solid #221f1b;padding:7px 4px;cursor:pointer}
+.lfam{border-bottom:1px solid var(--brick)}
+.lfam summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;padding:10px 0}.lfam summary::-webkit-details-marker{display:none}
+.lfam summary::before{content:"▸";color:var(--mist);width:12px;flex:none}.lfam[open] summary::before{content:"▾"}
+.lfam summary:hover{background:var(--asphalt)}
+.lfam h2{flex:1;min-width:0;border-left:3px solid var(--accent);padding-left:10px;margin:0;font-size:18px}
+.lfam h2 span{font-weight:400;color:var(--pewter)}
+.lcount{font-family:var(--mono);color:var(--pewter);padding-right:6px}
+.lfam ol{list-style:none;margin:0;padding:0 0 0 24px}.lgo{margin:8px 0 14px 28px;font-size:14px}
+/* Cells are placed by name, so a row without a status mark cannot slide into the wrong columns. */
+.lrow>.mk{grid-area:mk}.lrow>.sid{grid-area:id}.lrow>.sname{grid-area:name}.lrow>.lmat{grid-area:mat}.lrow>.lev{grid-area:ev}.lrow>.sst{grid-area:st}
+.lrow{width:100%;display:grid;grid-template-columns:18px 64px minmax(0,1fr) 220px 110px 90px;grid-template-areas:"mk id name mat ev st";gap:8px;align-items:center;text-align:left;font:inherit;font-size:14px;color:var(--text);background:none;border:0;border-bottom:1px solid #221f1b;padding:7px 4px;cursor:pointer}
 .lrow:hover{background:var(--asphalt)}.lrow .sid{font-family:var(--mono);color:var(--mist)}.lrow .lmat,.lrow .lev{color:var(--pewter);font-size:13px}.lrow .sst{font-size:12px;color:var(--amber)}
 .lrow.st-dim,.lrow.st-out{opacity:.6}
+.lrow.st-none{grid-template-columns:64px minmax(0,1fr) 220px 110px;grid-template-areas:"id name mat ev"}
 /* report and sources */
 .report ol{padding-left:0;list-style:none}.report li{padding:8px 0;border-bottom:1px solid #221f1b}
 .rsec summary{cursor:pointer;list-style:none}.rsec summary::-webkit-details-marker{display:none}
@@ -168,7 +176,7 @@ table.files .r{text-align:right}
 .panel .btn{background:#e9e2d3;color:var(--dink);border-color:#b9af9c}.panel .btn:hover{border-color:var(--dink)}
 .panel :focus-visible{outline-color:#7a3d12}
 @media (min-width:1100px){body.pn-open main{padding-right:600px;max-width:none}}
-@media (max-width:900px){.start,.brief{grid-template-columns:1fr}.brief .office{position:static}.lrow{grid-template-columns:18px 60px minmax(0,1fr) 90px}.lrow .lmat,.lrow .lev{display:none}}
+@media (max-width:900px){.start,.brief{grid-template-columns:1fr}.brief .office{position:static}.lrow{grid-template-columns:18px 60px minmax(0,1fr) 90px;grid-template-areas:"mk id name st"}.lrow.st-none{grid-template-columns:60px minmax(0,1fr);grid-template-areas:"id name"}.lrow .lmat,.lrow .lev{display:none}.lfam ol{padding-left:0}}
 @media (max-width:767px){:root{--top:auto}header.top{position:static;height:auto;flex-wrap:wrap;padding:8px 12px;gap:6px}.chip{margin-left:0}.panel{top:0;width:100vw;border-left:0;padding:0 16px 24px}main{padding:12px}ol.spots{grid-template-columns:1fr}.alley .sign h1{font-size:18px}.emblem{width:40px;height:40px}}
 @media (prefers-reduced-motion:reduce){.led{animation:none}*{scroll-behavior:auto!important}}
 @media print{header.top,footer.foot,.panel,.noprint,#v-start,#v-brief,#v-city,#v-hood,#v-list,#v-sources{display:none!important}
@@ -710,13 +718,21 @@ function ledFor(id) {
 }
 
 let listFilter = "all";
+const listOpen = {};  // which sections the reader opened or closed, so a re-render keeps them
 function renderList() {
   const has = hasCase();
   const keep = id => listFilter === "all" || (listFilter === "case" ? ["clear", "in", "call", "unsure"].includes(stateOf(id)) : stateOf(id) === "call");
   const row = id => { const t = typ[id], s = stat[id], st = stateOf(id); return `<li><button class="lrow st-${st}" data-id="${id}">${mark(st)}<span class="sid">${id}</span><span class="sname">${esc(t.name)}</span><span class="lmat">${esc(s.maturity || "No documented case yet")}${s.prevalence ? " · " + esc(s.prevalence) : ""}</span><span class="lev">${s.evidence_rows} case rows</span>${st !== "none" ? `<span class="sst">${esc(STATE_LABEL[st])}</span>` : ""}</button></li>`; };
   $("#v-list").innerHTML = `<section class="list"><h1>All types</h1>
 <div class="seg" role="group" aria-label="Show">${[["all", "All types"], ["case", "On your case"], ["call", "Your calls"]].map(([k, l]) => `<button data-lf="${k}" aria-pressed="${listFilter === k}"${!has && k !== "all" ? " disabled" : ""}>${l}</button>`).join("")}</div>
-${FAMS.map(f => { const ids = famTypes(f).filter(keep); if (!ids.length) return ""; return `<section class="lfam" style="--accent:${FAMC[f]}"><h2><a href="#/n/${f}">${esc(DIST[f].name)}</a> <span>${esc(SHORT[f])} · ${esc(D.families[f])}</span></h2><ol>${ids.map(row).join("")}</ol></section>`; }).join("") || `<p class="mut">Nothing to show with this filter.</p>`}</section>`;
+${FAMS.map(f => {
+    const ids = famTypes(f).filter(keep); if (!ids.length) return "";
+    // Closed by default in the full list; open when a filter has already narrowed it.
+    const open = listOpen[listFilter + f] ?? listFilter !== "all";
+    return `<details class="lfam" data-fam="${f}" style="--accent:${FAMC[f]}"${open ? " open" : ""}><summary><h2>${esc(D.families[f])} <span>(${esc(DIST[f].name)})</span></h2><span class="lcount">${ids.length}</span></summary>
+<ol>${ids.map(row).join("")}</ol><p class="lgo"><a href="#/n/${f}">Visit ${esc(DIST[f].name)} &rarr;</a></p></details>`;
+  }).join("") || `<p class="mut">Nothing to show with this filter.</p>`}</section>`;
+  $$("details.lfam").forEach(d => d.ontoggle = () => { listOpen[listFilter + d.dataset.fam] = d.open; });
   $$("[data-lf]").forEach(b => b.onclick = () => { listFilter = b.dataset.lf; renderList(); });
 }
 
