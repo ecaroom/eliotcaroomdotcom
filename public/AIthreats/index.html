@@ -170,6 +170,22 @@ table.files .r{text-align:right}
 .panel textarea,.panel select{background:#fffdf8;color:var(--dink);border-color:#b9af9c}
 .lbl{display:block;margin-top:10px;font-size:14px;font-weight:600}
 .stamp-pv{height:62px;margin-top:8px;transform:rotate(-4deg)}
+.qref{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:#d3cab8;border:1px solid #d3cab8;margin:12px 0 4px}
+.qref button{display:flex;flex-direction:column;gap:2px;align-items:flex-start;text-align:left;font:inherit;line-height:1.3;background:var(--paper2);color:var(--dink);border:0;padding:7px 8px;cursor:pointer}
+.qref button:hover{background:#fffdf8}
+/* Hover or keyboard-focus note. The right-hand columns open leftward so it stays inside the panel. */
+.qref button{position:relative}
+.qtip{position:absolute;top:calc(100% + 4px);left:0;z-index:3;width:210px;visibility:hidden;background:var(--dink);color:var(--paper);font-size:12.5px;line-height:1.45;padding:8px 10px;border-radius:3px;box-shadow:0 4px 14px rgba(0,0,0,.35);pointer-events:none}
+.qtip em{display:block;margin-top:4px;opacity:.7}
+.qref button:nth-child(4n+3) .qtip,.qref button:nth-child(4n) .qtip{left:auto;right:0}
+.qref button:focus-visible .qtip{visibility:visible}
+@media (hover:hover){.qref button:hover .qtip{visibility:visible}}
+.qh{display:flex;align-items:center;gap:5px;font-family:var(--mono);font-size:11.5px;color:var(--dmut)}.qv{font-size:13px;font-weight:600}
+.ql{display:inline-block;width:9px;height:9px;flex:none;border-radius:50%}
+.ql-red{background:#c8261b;box-shadow:0 0 5px #c8261b}.ql-yellow{background:#f0b400;box-shadow:0 0 5px #f0b400}.ql-off{border:1.5px solid #9d9484}
+.qkey{font-size:13px;margin:0 0 8px}.qkey summary{cursor:pointer;color:var(--dmut)}.qkey p{margin:6px 0}.qkey dl{margin:0}.qkey dt{font-weight:700}.qkey dd{margin:0 0 4px}
+@media (max-width:480px){.qref{grid-template-columns:repeat(2,minmax(0,1fr))}.qref button:nth-child(odd) .qtip{left:0;right:auto}.qref button:nth-child(even) .qtip{left:auto;right:0}.qtip{width:180px}}
+.ref details{scroll-margin-top:56px}
 .ref details{border-bottom:1px solid #ddd4c2}.ref summary{cursor:pointer;padding:8px 0;font-family:var(--mono);font-weight:700}
 .rb{padding:0 0 10px}.rb h4{margin:10px 0 4px;font-size:14px}.rb p{margin:6px 0}
 .pn-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:18px}
@@ -815,6 +831,28 @@ function refSections(id) {
     ["Eval maturity", evBody],
     ["Crosswalk", `<p><b>DeepMind tactic</b> ${esc(t.deepmind || "none")}</p><p><b>MIT domain</b> ${split(t.mit).map(m => esc(m + " " + (D.mit[m] || ""))).join("; ")}</p>${t.disarm_atlas ? `<p><b>DISARM / ATLAS</b> ${esc(t.disarm_atlas)}</p>` : ""}<p class="mut">Claude's mapping, not yet checked tactic by tactic.</p>`]];
 }
+// The quick reference at the top of the panel, one entry per Reference section and in the same order.
+// Light: "red" is established, "yellow" is early or unconfirmed, "off" is nothing found, null is a field every type has.
+function refStrip(id) {
+  const t = typ[id], s = stat[id], regs = D.regs.filter(x => x.type_id === id);
+  const prim = primBy[id] || [], ev = prim.filter(r => r.st === "evidence").length, sig = prim.filter(r => r.st === "signal").length;
+  const clauses = split(t.aup).length, law = regs.some(x => x.status === "regulated"), em = s.eval_maturity;
+  const n = (k, word) => `${k} ${word}${k === 1 ? "" : "s"}`;
+  return [
+    ["Definition", `Branch ${t.branch}`, null, "What the type covers, and which branch it is in."],
+    ["Usage Policy", clauses ? n(clauses, "clause") : "No clause", clauses ? "red" : "off", "Clauses of Anthropic's Usage Policy that cover it."],
+    ["Maturity", s.maturity ? s.maturity + (s.tentative ? " (tentative)" : "") : "No case yet", !s.maturity ? "off" : s.maturity === "Seen in the wild" && !s.tentative ? "red" : "yellow", "How far the evidence goes. Red is seen in the wild; yellow is speculated, demonstrated or tentative."],
+    ["Prevalence", s.prevalence || "Not prevalent", s.prevalence === "Prevalent" ? "red" : s.prevalence ? "yellow" : "off", "Whether it is widespread. Red is prevalent; yellow is pending review."],
+    ["Evidence", ev ? n(ev, "case") : sig ? n(sig, "warning") : "None yet", ev ? "red" : sig ? "yellow" : "off", "Red is documented cases; yellow is only warnings or responses."],
+    ["Regulation", law ? "In force" : regs.length ? "Proposed" : "None found", law ? "red" : regs.length ? "yellow" : "off", "AI-specific rules. Red is in force; yellow is proposed."],
+    ["Eval maturity", em || "None found", /^(Routine|Repeated)/.test(em) ? "red" : /^(Ad hoc|Undisclosed)/.test(em) ? "yellow" : "off", "How routinely models are tested for it. Red is routine or repeated; yellow is ad hoc or undisclosed."],
+    ["Crosswalk", split(t.mit).length ? "MIT " + split(t.mit).join(", ") : "None", null, "Where it sits in the DeepMind, MIT and other lists."]];
+}
+function stripHtml(id) {
+  const items = refStrip(id);
+  return `<nav class="qref" aria-label="Quick reference">${items.map(([h, v, light, what], k) => `<button type="button" data-ref="${k}" aria-describedby="qt${k}"><span class="qh">${light ? `<i class="ql ql-${light}" aria-hidden="true"></i>` : ""}${esc(h)}</span><span class="qv">${esc(v)}</span><span class="qtip" id="qt${k}" aria-hidden="true">${esc(what)} <em>Click to read.</em></span></button>`).join("")}</nav>
+<details class="qkey"><summary>What these mean</summary><p><i class="ql ql-red"></i> established &nbsp; <i class="ql ql-yellow"></i> early or unconfirmed &nbsp; <i class="ql ql-off"></i> nothing found</p><dl>${items.map(([h, , , what]) => `<dt>${esc(h)}</dt><dd>${esc(what)}</dd>`).join("")}</dl></details>`;
+}
 function openPanel(id, keep) {
   const t = typ[id], s = stat[id], st = stateOf(id), f = t.family, g = G.guide[id] || {}, tier = tierOf(s);
   const sc = CASE && CASE.scope[id], r = (CASE && CASE.rulings[id]) || {}, cases = pickCases(id);
@@ -831,7 +869,8 @@ function openPanel(id, keep) {
   const det = G.detectives[PREFS.detective] || G.detectives.fujino;
   $("#panel").innerHTML = `<div class="pn-top"><span class="crumb">${id} · ${esc(DIST[f].name)} · ${esc(SHORT[f])}</span><button class="pn-x" id="pnx" aria-label="Close">&times;</button></div>
 <header class="pn-head"><img class="tierart" src="${ART.tier[tier]}" alt="${esc(TIER_ALT[tier])}" title="${esc(TIER_ALT[tier])}"><div><h2 id="pn-h" tabindex="-1">${esc(t.name)}</h2>
-${st !== "none" ? `<p class="pstate st-${st}">${mark(st)} ${esc(STATE_LABEL[st])}</p>` : ""}<p class="mut">${esc(s.maturity || "No documented case yet")}${s.prevalence ? " · " + esc(s.prevalence) : ""}</p></div>${s.prevalence === "Prevalent" ? `<img class="pstamp" src="${ART.stamp.prevalent}" alt="Prevalent">` : ""}</header>
+${st !== "none" ? `<p class="pstate st-${st}">${mark(st)} ${esc(STATE_LABEL[st])}</p>` : ""}</div>${s.prevalence === "Prevalent" ? `<img class="pstamp" src="${ART.stamp.prevalent}" alt="Prevalent">` : ""}</header>
+${stripHtml(id)}
 <section><h3>${sc ? "Why it is on your case" : "Does it apply to you"}</h3>${why}</section>
 <section><h3>Cases</h3>${!PREFS.plain && st === "call" ? `<p class="say"><img src="${ART.det[PREFS.detective]}" alt=""><span><b>${esc(det.name)}:</b> Read the cases, then make the call.</span></p>` : ""}
 ${shown.length ? shown.map(caseCard).join("") + (shown.length > 1 ? `<button class="btn sm" id="more">Show another case (${shown.length - 1} more)</button>` : "") : `<p>${esc(noCase)}</p>`}</section>
@@ -842,6 +881,8 @@ ${shown.length ? shown.map(caseCard).join("") + (shown.length > 1 ? `<button cla
 <footer class="pn-foot"><button class="btn sm" data-go="${prev}">‹ ${prev}</button><span class="mut">${i + 1} of ${sib.length} in ${esc(DIST[f].name)}</span><button class="btn sm" data-go="${next}">${next} ›</button></footer>`;
   const pn = $("#panel"); pn.hidden = false; pn.style.setProperty("--accent", FAMC[f]); document.body.classList.add("pn-open"); panelId = id;
   $("#pnx").onclick = closePanel;
+  // A quick-reference entry opens its section below and moves there.
+  $$("[data-ref]", pn).forEach(b => b.onclick = () => { const d = $$(".ref details", pn)[+b.dataset.ref]; d.open = true; $("summary", d).focus({ preventScroll: true }); d.scrollIntoView({ block: "start" }); });
   if ($("#more")) $("#more").onclick = e => { const h = $$(".case[hidden]", pn); if (h[0]) h[0].hidden = false; const left = $$(".case[hidden]", pn).length; if (left) e.target.textContent = `Show another case (${left} more)`; else e.target.remove(); };
   $$("[data-r]", pn).forEach(b => b.onclick = () => { ensureCase(); const cur = CASE.rulings[id] || {}; cur.ruling = cur.ruling === b.dataset.r ? "" : b.dataset.r; CASE.rulings[id] = cur; saveCase(); afterRuling(id, `[data-r="${b.dataset.r}"]`); });
   let tmo; $("#rnote").oninput = e => { clearTimeout(tmo); tmo = setTimeout(() => { ensureCase(); (CASE.rulings[id] = CASE.rulings[id] || {}).note = e.target.value; saveCase(); }, 300); };
