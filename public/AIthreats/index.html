@@ -556,6 +556,14 @@ const typ = {}, stat = {}, rowsBy = {}, primBy = {};
 D.types.forEach(t => { typ[t.type_id] = t; });
 D.stats.forEach(s => { stat[s.type_id] = s; });
 D.rows.forEach(r => { (rowsBy[r.t] = rowsBy[r.t] || []).push(r); if (r.primary) (primBy[r.t] = primBy[r.t] || []).push(r); });
+// A type marked "also counts in" lends its rows to a second type. The ratings include them, so the page must show them.
+D.types.forEach(t => {
+  const to = t.also_counts_in; if (!to) return;
+  [rowsBy, primBy].forEach(m => { m[to] = (m[to] || []).concat((m[t.type_id] || []).map(r => ({ ...r, via: t.type_id }))); });
+});
+// The highest maturity one row can support: the same rule as row_level() in the build (principle P06).
+const rowLevel = r => r.tier === "aggregator" ? 0 : r.ev === "speculated" ? 1 : r.ev === "demonstrated" || r.tier === "academic" ? 2 : 3;
+const casesOf = id => (primBy[id] || []).filter(r => r.st === "evidence");
 const byId = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 const famTypes = f => D.types.filter(t => t.family === f).map(t => t.type_id).sort(byId);
 const isBoard = id => /\.00$/.test(id);
@@ -608,7 +616,7 @@ const mark = st => `<span class="mk mk-${st}" aria-hidden="true"></span>`;
 function pickCases(id) {
   const rank = { primary: 0, news: 1, academic: 2 };
   const ev = (primBy[id] || []).filter(r => r.st === "evidence").slice()
-    .sort((a, b) => (rank[a.tier] ?? 3) - (rank[b.tier] ?? 3) || (a.rs === "read_full" ? 0 : 1) - (b.rs === "read_full" ? 0 : 1) || String(b.d).localeCompare(String(a.d)));
+    .sort((a, b) => rowLevel(b) - rowLevel(a) || (rank[a.tier] ?? 3) - (rank[b.tier] ?? 3) || (a.rs === "read_full" ? 0 : 1) - (b.rs === "read_full" ? 0 : 1) || String(b.d).localeCompare(String(a.d)));
   const seen = new Set(), out = [];
   ev.forEach(r => { const k = r.ik || r.id; if (!seen.has(k)) { seen.add(k); out.push(r); } });
   return out;
@@ -738,7 +746,7 @@ const listOpen = {};  // which sections the reader opened or closed, so a re-ren
 function renderList() {
   const has = hasCase();
   const keep = id => listFilter === "all" || (listFilter === "case" ? ["clear", "in", "call", "unsure"].includes(stateOf(id)) : stateOf(id) === "call");
-  const row = id => { const t = typ[id], s = stat[id], st = stateOf(id); return `<li><button class="lrow st-${st}" data-id="${id}">${mark(st)}<span class="sid">${id}</span><span class="sname">${esc(t.name)}</span><span class="lmat">${esc(s.maturity || "No documented case yet")}${s.prevalence ? " · " + esc(s.prevalence) : ""}</span><span class="lev">${s.evidence_rows} case rows</span>${st !== "none" ? `<span class="sst">${esc(STATE_LABEL[st])}</span>` : ""}</button></li>`; };
+  const row = id => { const t = typ[id], s = stat[id], st = stateOf(id); return `<li><button class="lrow st-${st}" data-id="${id}">${mark(st)}<span class="sid">${id}</span><span class="sname">${esc(t.name)}</span><span class="lmat">${esc(s.maturity || "No documented case yet")}${s.prevalence ? " · " + esc(s.prevalence) : ""}</span><span class="lev">${casesOf(id).length} case${casesOf(id).length === 1 ? "" : "s"}</span>${st !== "none" ? `<span class="sst">${esc(STATE_LABEL[st])}</span>` : ""}</button></li>`; };
   $("#v-list").innerHTML = `<section class="list"><h1>All types</h1>
 <div class="seg" role="group" aria-label="Show">${[["all", "All types"], ["case", "On your case"], ["call", "Your calls"]].map(([k, l]) => `<button data-lf="${k}" aria-pressed="${listFilter === k}"${!has && k !== "all" ? " disabled" : ""}>${l}</button>`).join("")}</div>
 ${FAMS.map(f => {
@@ -813,7 +821,7 @@ ${FILES.map(([n, d, , c], i) => `<tr><td><code>${n}</code></td><td>${esc(d)}</td
 function refSections(id) {
   const t = typ[id], s = stat[id], regs = D.regs.filter(x => x.type_id === id), evs = D.evals.filter(x => x.type_id === id);
   const prim = primBy[id] || [], ev = prim.filter(r => r.st === "evidence"), sig = prim.filter(r => r.st === "signal"), other = (rowsBy[id] || []).length - prim.length;
-  const rowP = r => `<p><b>${esc(r.d || "undated")}</b> · ${esc(r.p)}${r.rs === "snippet_only" ? " · <i>from a snippet, not a full read</i>" : ""}<br>${esc(r.s)} <a href="${esc(r.u)}" target="_blank" rel="noopener noreferrer">source</a></p>`;
+  const rowP = r => `<p><b>${esc(r.d || "undated")}</b> · ${esc(r.p)}${r.rs === "snippet_only" ? " · <i>from a snippet, not a full read</i>" : ""}${r.via ? ` · counted from ${esc(r.via)}` : ""}<br>${esc(r.s)} <a href="${esc(r.u)}" target="_blank" rel="noopener noreferrer">source</a></p>`;
   const aup = split(t.aup).map(c => `<p><b>${esc(c)}</b> ${esc(D.aup[c] || "")}</p>`).join("") || (t.branch === "C" ? `<p>No Usage Policy clause: in branch C nobody intends the harm, so there is no user to hold to a clause. Reference: MIT domain ${esc(t.mit)}.</p>` : `<p>No Usage Policy clause covers this type. That gap is itself a finding about policy clarity.</p>`);
   const regRow = x => `<p><b>${esc(x.jurisdiction)}</b> · ${esc(x.instrument)}${x.date ? " (" + esc(x.date) + ")" : ""}<br>${esc(x.summary)} <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">source</a></p>`;
   const regBody = !regs.length ? `<p>No AI-specific rule or proposal found for this type.</p>` :
@@ -821,11 +829,16 @@ function refSections(id) {
     Object.keys(INIT).map(k => { const xs = regs.filter(x => x.status === "contemplated" && x.initiator === k); return xs.length ? `<h4>Proposed by ${esc(INIT[k].toLowerCase())}</h4>` + xs.map(regRow).join("") : ""; }).join("");
   const evBody = `<p><b>${esc(s.eval_maturity || "None found")}</b>. Proposed rule: Routine if anyone reports results with each model release; Repeated if two or more evaluators publish results; Ad hoc if one does; Undisclosed if tests are described without results.</p>` +
     (evs.length ? evs.map(x => `<p><b>${esc(x.evaluator)}</b> · ${esc(x.eval_name)} <span class="mut">(${esc(x.cadence)}, results ${esc(x.public_results)})</span><br>${esc(x.what_is_tested)} <a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">source</a></p>`).join("") : `<p>No published evaluation found for this type.</p>`);
+  // A rating is always followed by the rows it rests on, so it can be checked where it is shown.
+  const sets = ev.filter(r => rowLevel(r) === LV.indexOf(s.maturity));
+  const wild = ev.filter(r => r.tier === "primary" && (r.ev === "in_the_wild" || r.ev === "at_scale"));
+  const counted = s.prevalence === "Pending review" ? wild.filter(r => r.ev === "at_scale") : wild;
+  const basis = (title, rows) => rows.length ? `<h4>${title}</h4>` + rows.map(rowP).join("") : "";
   return [
     ["Definition", `<p>${esc(t.definition)}</p>${t.parent ? `<p><b>Parent</b> ${esc(t.parent)}</p>` : ""}<p><b>Branch ${esc(t.branch)}</b>: ${esc(BRN[t.branch] || "")}${t.victim ? ` · harmed: ${esc(t.victim)}` : ""}</p>${t.also_counts_in ? `<p><b>Also counts in</b> ${esc(t.also_counts_in)}</p>` : ""}${t.split_reason ? `<p class="mut">${esc(t.split_reason)}</p>` : ""}`],
     ["Usage Policy", aup + `<p class="mut">Clauses of Anthropic's Usage Policy (effective Nov 12, 2026), paraphrased.</p>`],
-    ["Maturity", `<p><b>${esc(s.maturity || "No documented case yet")}</b>${s.tentative ? ". Tentative: it rests partly on sources we have not read in full." : ""}</p><p class="mut">Speculated: warnings only. Demonstrated: shown by researchers or red teams. Seen in the wild: documented real incidents.</p>`],
-    ["Prevalence", `<p><b>${esc(s.prevalence || "Not prevalent")}</b>${s.prevalence === "Pending review" ? ". Statistics that could make it prevalent are waiting for review." : ""}</p><p class="mut">Prevalent means three separate primary publishers of real incidents (a joint report counts once), or confirmed statistics.</p>`],
+    ["Maturity", `<p><b>${esc(s.maturity || "No documented case yet")}</b>${s.tentative ? ". Tentative: it rests partly on sources we have not read in full." : ""}</p><p class="mut">Speculated: warnings only. Demonstrated: shown by researchers or red teams. Seen in the wild: documented real incidents.</p>${basis("What sets this level", sets)}`],
+    ["Prevalence", `<p><b>${esc(s.prevalence || "Not prevalent")}</b>${s.prevalence === "Pending review" ? ". Statistics that could make it prevalent are waiting for review." : ""}</p><p class="mut">Prevalent means three separate primary publishers of real incidents (a joint report counts once), or confirmed statistics. Counted so far: ${+s.primary_publishers || 0}.</p>${basis(s.prevalence === "Pending review" ? "Statistics waiting for review" : "Primary reports of real incidents", counted)}`],
     ["Evidence", (ev.length ? ev.map(rowP).join("") : `<p>No documented case yet.</p>`) + (sig.length ? `<h4>Responses and warnings</h4>` + sig.map(rowP).join("") : "") + (other ? `<p class="mut">${other} more row${other === 1 ? "" : "s"} (no confirmed language model, or excluded) ${other === 1 ? "is" : "are"} in the source files.</p>` : "")],
     ["Regulation", regBody],
     ["Eval maturity", evBody],
