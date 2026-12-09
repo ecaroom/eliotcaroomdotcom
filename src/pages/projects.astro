@@ -1,8 +1,16 @@
 ---
 import Base from '../layouts/Base.astro';
 
-// Climbing Accidents Visualized first (Eliot 2026-11-19), then solar (Eliot 2026-09-27), then newest first. External links get ext: true.
+// AI Detective Story first (Eliot 2026-12-08), then Climbing Accidents Visualized (2026-11-19), solar (2026-09-27), then newest first. External links get ext: true.
 const projects = [
+  {
+    name: 'AI Detective Story',
+    href: '/AIthreats/',
+    ext: false,
+    year: '2026',
+    summary:
+      'An index of documented cases of language model misuse and misbehavior, sorted into 84 types. Describe a product in a five-question intake to see which risks apply to it.',
+  },
   {
     name: 'Climbing Accidents Visualized',
     href: '/climbing-accidents/',

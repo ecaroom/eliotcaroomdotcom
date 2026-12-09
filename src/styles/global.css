@@ -207,7 +207,7 @@ blockquote {
 
 /* home badges (Common Sense Solar Savings, Wait Until 8th, Climbing Accidents Visualized): three equal columns on wide screens, wrapping on phones */
 .badges { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
-.badges .badge { flex: 1 1 9.5rem; max-width: 100%; }
+.badges .badge { flex: 1 1 40%; max-width: 100%; }
 .badge {
   display: inline-flex;
   flex-direction: column;
