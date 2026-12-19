@@ -302,10 +302,14 @@ function City(host, opt) {
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let W = 0, H = 0, dpr = 1, z = 1, ox = 0, oy = 0, touched = false, dirty = true, raf = 0, hov = null, inside = false, labels = false, hovSign = null;
   let cby = opt.hasCase() ? "case" : "family";
-  const LOT = 1.65, BW = 1.25, PAD = 0.4, ST = 1.15, C = 30, SN = 17, HZ = 36;
+  const LOT = 1.65, BW = 1.25, PAD = 0.4, ST = 1.15, HZ = 36;
+  // View: the ground is turned so the lettered walls (along x) face the reader more than the side walls (along y).
+  // TURN is the angle of the lettered walls; 45 would show both sides equally.
+  const TURN = 30 * Math.PI / 180, SPAN = 42.4, TILT = .567;
+  const AX = SPAN * Math.cos(TURN), AY = SPAN * Math.sin(TURN) * TILT, BX = SPAN * Math.sin(TURN), BY = SPAN * Math.cos(TURN) * TILT;
   // Height: one step per case, plus a step for "Seen in the wild" and another for prevalence. The base leaves
   // room for the type name. The case count is the same number the List view shows.
-  const HT = s => { const n = casesOf(s.type_id).length; return n ? 1 + .2 * n + (s.maturity === "Seen in the wild" ? .4 : 0) + (s.prevalence === "Prevalent" ? .5 : s.prevalence ? .25 : 0) : 0; };
+  const HT = s => { const n = casesOf(s.type_id).length; return n ? 2.2 + .2 * n + (s.maturity === "Seen in the wild" ? .4 : 0) + (s.prevalence === "Prevalent" ? .5 : s.prevalence ? .25 : 0) : 0; };
   const ds = fams.map(f => {
     const ts = D.types.filter(t => t.family === f).map(t => ({ t, s: stat[t.type_id] }))
       .sort((a, b) => HT(b.s) - HT(a.s) || score(b.s) - score(a.s));
@@ -331,7 +335,7 @@ function City(host, opt) {
   });
   B.sort((a, b) => (a.x + a.y + a.w) - (b.x + b.y + b.w));
   const minX = -ST, minY = -ST, maxX = cxs(NC - 1) + colW[NC - 1] + ST, maxY = rys(NR - 1) + rowD[NR - 1] + ST;
-  const P = (x, y, h = 0) => [((x - y) * C) * z + ox, ((x + y) * SN - h * HZ) * z + oy];
+  const P = (x, y, h = 0) => [(x * AX - y * BX) * z + ox, (x * AY + y * BY - h * HZ) * z + oy];
   const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
   const sh = (h, f) => { const [r, g, b] = hex(h); return `rgb(${r * f | 0},${g * f | 0},${b * f | 0})`; };
   const DIM = "#33363e";
@@ -359,10 +363,13 @@ function City(host, opt) {
       poly(g, [q(u0, v0), q(u1, v0), q(u1, v1), q(u0, v1)], lit ? (face ? "rgba(225,150,80,.5)" : "rgba(255,196,120,.78)") : "rgba(0,0,0,.34)");
     }
   }
-  // The type name, running up the front-left face (flat on an empty lot). It is sized in map units and redrawn at
-  // every zoom, so it stays sharp. Text is measured and drawn at 4x and scaled down to avoid small-font rounding.
-  const FS = 4, FACE = Math.hypot(C, SN), UX = C / FACE, UY = SN / FACE, fit4 = new Map();
+  // The type name, reading down the front-left face like a book spine (flat on an empty lot), so its first words
+  // stay clear of the building in front, redrawn at every zoom so it stays sharp.
+  // Zoomed out it is cut short and kept near 11 screen pixels; from FULL zoom the whole name shows.
+  // Text is measured and drawn at 4x and scaled down to avoid small-font rounding.
+  const FS = 4, FX = Math.hypot(AX, AY), FY = Math.hypot(BX, BY), FULL = 1.45, fit4 = new Map();
   const font = size => `600 ${size * FS}px -apple-system,BlinkMacSystemFont,sans-serif`;
+  const shortName = name => name.length > 20 ? name.slice(0, 18).replace(/[\s,:;-]+$/, "") + "\u2026" : name;
   function lines(g, text, max) {
     const out = [];
     text.split(" ").forEach(word => {
@@ -372,28 +379,38 @@ function City(host, opt) {
     return out;
   }
   function fitName(g, b, along, across) {
-    if (fit4.has(b.i)) return fit4.get(b.i);
+    const full = z >= FULL, zq = Math.max(.45, Math.round(z * 20) / 20), key = (full ? "full" : zq) + ":" + b.i;
+    if (fit4.has(key)) return fit4.get(key);
+    const text = full ? b.t.name : shortName(b.t.name), sizes = full ? [7.5, 6.6, 5.7, 4.8] : [1, .9, .8, .7].map(k => k * 11 / zq);
     let best;
-    for (const size of [7.5, 6.6, 5.7, 4.8]) {
+    for (const size of sizes) {
       g.font = font(size);
-      const ls = lines(g, b.t.name, along), room = Math.floor(across / (size * 1.12));
-      best = { size, ls: ls.slice(0, room) };
-      if (ls.length <= room && ls.every(l => g.measureText(l).width <= along * FS)) break;
-      if (size === 4.8 && ls.length > room) best.ls[room - 1] += "\u2026";
+      const ls = lines(g, text, along), room = Math.max(1, Math.floor(across / (size * 1.12)));
+      best = { size, ls: ls.slice(0, room), cut: ls.length > room };
+      if (!best.cut && ls.every(l => g.measureText(l).width <= along * FS)) break;
     }
-    fit4.set(b.i, best); return best;
+    // Last resort: trim any line that still overruns, and mark that text is missing.
+    g.font = font(best.size);
+    best.ls = best.ls.map((l, i) => {
+      const more = best.cut && i === best.ls.length - 1;
+      if (!more && g.measureText(l).width <= along * FS) return l;
+      let t = l.replace(/\u2026$/, "");
+      while (t.length > 1 && g.measureText(t + "\u2026").width > along * FS) t = t.slice(0, -1);
+      return t.trimEnd() + "\u2026";
+    });
+    fit4.set(key, best); return best;
   }
   function label(g, b, color) {
-    if (z < .4) return;
-    const flat = !b.h, along = flat ? b.w * FACE - 4 : b.h * HZ - 7, across = b.w * FACE - 4;
+    if (z < .45) return;
+    const flat = !b.h, spill = .36, along = flat ? (b.w + spill) * FX - 4 : b.h * HZ - 7, across = (flat ? b.w * FY : b.w * FX) - 4;
     const { size, ls } = fitName(g, b, along, across), lh = size * 1.12, k = z * dpr / FS;
-    const [ex, ey] = flat ? P(b.x, b.y) : P(b.x, b.y + b.w);
+    const [ex, ey] = flat ? P(b.x - spill / 2, b.y) : P(b.x + b.w, b.y + b.w, b.h);
     g.save();
-    if (flat) g.setTransform(UX * k, UY * k, -UX * k, UY * k, ex * dpr, ey * dpr);
-    else g.setTransform(0, -k, UX * k, UY * k, ex * dpr, ey * dpr);
-    g.font = font(size); g.fillStyle = color; g.textBaseline = "middle"; g.textAlign = flat ? "center" : "right";
+    if (flat) g.setTransform(AX / FX * k, AY / FX * k, -BX / FY * k, BY / FY * k, ex * dpr, ey * dpr);
+    else g.setTransform(0, k, -AX / FX * k, -AY / FX * k, ex * dpr, ey * dpr);
+    g.font = font(size); g.fillStyle = color; g.textBaseline = "middle"; g.textAlign = flat ? "center" : "left";
     const top = (across + 4 - ls.length * lh) / 2;
-    ls.forEach((l, i) => g.fillText(l, (flat ? (along + 4) / 2 : b.h * HZ - 3.5) * FS, (top + lh * (i + .5)) * FS));
+    ls.forEach((l, i) => g.fillText(l, (flat ? (along + 4) / 2 : 3.5) * FS, (top + lh * (i + .5)) * FS));
     g.restore();
   }
   const inkOn = (hexColor, f) => { const [r, gg, bb] = hex(hexColor); return (r * .299 + gg * .587 + bb * .114) * f > 125 ? "#14110d" : "rgba(248,244,233,.96)"; };
@@ -449,7 +466,7 @@ function City(host, opt) {
       }
     });
     B.forEach(b => drawB(g, b));
-    if (labels || z > 1.7) {
+    if (labels) {
       g.font = "600 10px -apple-system,BlinkMacSystemFont,sans-serif"; g.textAlign = "center";
       B.forEach(b => { const [lx, ly] = P(b.x + b.w / 2, b.y + b.w / 2, b.h); g.fillStyle = "rgba(0,0,0,.75)"; g.fillText(b.t.type_id, lx + 1, ly - 7); g.fillStyle = "#dfe4ec"; g.fillText(b.t.type_id, lx, ly - 8); });
     }
@@ -493,7 +510,7 @@ function City(host, opt) {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; const pts = [];
     ds.forEach(d => pts.push([d.x, d.y, 0], [d.x + d.w, d.y, 0], [d.x + d.w, d.y + d.d + .9, 0], [d.x, d.y + d.d + .9, 0]));
     B.forEach(b => pts.push([b.x, b.y, b.h + .5]));
-    pts.forEach(([x, y, h]) => { const X = (x - y) * C, Y = (x + y) * SN - h * HZ; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); });
+    pts.forEach(([x, y, h]) => { const X = x * AX - y * BX, Y = x * AY + y * BY - h * HZ; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); });
     z = Math.min((W - 16) / (x1 - x0), (H - 60) / (y1 - y0)); ox = (W - (x1 + x0) * z) / 2; oy = (H - (y1 + y0) * z) / 2 + 12; touched = false; req();
   }
   function resize() {
@@ -560,7 +577,7 @@ function City(host, opt) {
     else if (cby === "family") items = fams.map(f => `<div>${sw(FAMC[f], TEX[f])}${esc(SHORT[f])} <span class="cv-dim">“${esc(DIST[f].name)}”</span></div>`).join("");
     else if (cby === "maturity") items = LV.map((n, i) => `<div><span class="sw sw-lv" style="background:${MATC[i]};height:${[3, 6, 10, 18][i]}px"></span>${esc(n || "No documented case yet")} (${B.filter(b => LVI(b.s) === i).length})</div>`).join("");
     else items = Object.keys(BRC).map(k => `<div>${sw(BRC[k])}${esc(k + ": " + BRN[k])}</div>`).join("");
-    host.querySelector("#cleg").innerHTML = `<details${legOpen ? " open" : ""} id="clegd"><summary>Legend</summary>${items}<details${legHow ? " open" : ""} id="chow"><summary>How to read a building</summary><div class="cv-enc">Height: documented cases, with a step up for Seen in the wild and for Prevalent<br>Name: up the front of the building<br>${cby === "maturity" ? "" : "Lit windows: share of rows that are evidence<br>"}<span style="color:#ff5a4a">&#9679;</span> pulsing beacon: Prevalent<br><span style="color:#ffaa28">&#9679;</span> blinking beacon: prevalence pending review<br>Empty lot: no documented case yet; low blocks mean rows exist but none is evidence</div></details></details>`;
+    host.querySelector("#cleg").innerHTML = `<details${legOpen ? " open" : ""} id="clegd"><summary>Legend</summary>${items}<details${legHow ? " open" : ""} id="chow"><summary>How to read a building</summary><div class="cv-enc">Height: documented cases, with a step up for Seen in the wild and for Prevalent<br>Name: down the front of the building, in full when you zoom in<br>${cby === "maturity" ? "" : "Lit windows: share of rows that are evidence<br>"}<span style="color:#ff5a4a">&#9679;</span> pulsing beacon: Prevalent<br><span style="color:#ffaa28">&#9679;</span> blinking beacon: prevalence pending review<br>Empty lot: no documented case yet; low blocks mean rows exist but none is evidence</div></details></details>`;
     host.querySelector("#chow").ontoggle = e => { e.stopPropagation(); legHow = e.target.open; };
     host.querySelector("#clegd").ontoggle = e => { if (e.target.id === "clegd") legOpen = e.target.open; };
   }
