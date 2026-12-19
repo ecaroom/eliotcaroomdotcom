@@ -307,9 +307,10 @@ function City(host, opt) {
   // TURN is the angle of the lettered walls; 45 would show both sides equally.
   const TURN = 30 * Math.PI / 180, SPAN = 42.4, TILT = .567;
   const AX = SPAN * Math.cos(TURN), AY = SPAN * Math.sin(TURN) * TILT, BX = SPAN * Math.sin(TURN), BY = SPAN * Math.cos(TURN) * TILT;
-  // Height: one step per case, plus a step for "Seen in the wild" and another for prevalence. The base leaves
-  // room for the type name. The case count is the same number the List view shows.
-  const HT = s => { const n = casesOf(s.type_id).length; return n ? 2.2 + .2 * n + (s.maturity === "Seen in the wild" ? .4 : 0) + (s.prevalence === "Prevalent" ? .5 : s.prevalence ? .25 : 0) : 0; };
+  // Height is proportional to the case count, the same number the List view shows. No cases means an empty lot.
+  // A building too short to hold its name on the wall carries it on the roof.
+  const HT = s => .42 * casesOf(s.type_id).length;
+  const roofed = b => b.h > 0 && b.h * HZ - 7 < 58;
   const ds = fams.map(f => {
     const ts = D.types.filter(t => t.family === f).map(t => ({ t, s: stat[t.type_id] }))
       .sort((a, b) => HT(b.s) - HT(a.s) || score(b.s) - score(a.s));
@@ -363,54 +364,69 @@ function City(host, opt) {
       poly(g, [q(u0, v0), q(u1, v0), q(u1, v1), q(u0, v1)], lit ? (face ? "rgba(225,150,80,.5)" : "rgba(255,196,120,.78)") : "rgba(0,0,0,.34)");
     }
   }
-  // The type name, reading down the front-left face like a book spine (flat on an empty lot), so its first words
-  // stay clear of the building in front, redrawn at every zoom so it stays sharp.
-  // Zoomed out it is cut short and kept near 11 screen pixels; from FULL zoom the whole name shows.
+  // The type name, reading up the front-left face (flat on an empty lot). It is sized to the building, filling the
+  // wall's width, so it grows with the zoom. Zoomed out it is cut short; from FULL zoom the whole name shows.
   // Text is measured and drawn at 4x and scaled down to avoid small-font rounding.
   const FS = 4, FX = Math.hypot(AX, AY), FY = Math.hypot(BX, BY), FULL = 1.45, fit4 = new Map();
   const font = size => `600 ${size * FS}px -apple-system,BlinkMacSystemFont,sans-serif`;
-  const shortName = name => name.length > 20 ? name.slice(0, 18).replace(/[\s,:;-]+$/, "") + "\u2026" : name;
-  function lines(g, text, max) {
-    const out = [];
-    text.split(" ").forEach(word => {
-      const next = out.length ? out[out.length - 1] + " " + word : word;
-      if (out.length && g.measureText(next).width <= max * FS) out[out.length - 1] = next; else out.push(word);
-    });
-    return out;
-  }
-  function fitName(g, b, along, across) {
-    const full = z >= FULL, zq = Math.max(.45, Math.round(z * 20) / 20), key = (full ? "full" : zq) + ":" + b.i;
-    if (fit4.has(key)) return fit4.get(key);
-    const text = full ? b.t.name : shortName(b.t.name), sizes = full ? [7.5, 6.6, 5.7, 4.8] : [1, .9, .8, .7].map(k => k * 11 / zq);
-    let best;
-    for (const size of sizes) {
-      g.font = font(size);
-      const ls = lines(g, text, along), room = Math.max(1, Math.floor(across / (size * 1.12)));
-      best = { size, ls: ls.slice(0, room), cut: ls.length > room };
-      if (!best.cut && ls.every(l => g.measureText(l).width <= along * FS)) break;
+  const shortName = (name, len) => name.length > len + 2 ? name.slice(0, len).replace(/[\s,:;-]+$/, "") + "\u2026" : name;
+  // How high up a wall the buildings in front reach, so the name can start above them. Worked out once per building.
+  const flatP = (x, y, h) => [x * AX - y * BX, x * AY + y * BY - h * HZ];
+  function hiddenTo(b) {
+    const front = B.slice(B.indexOf(b) + 1).filter(o => o.h).map(o => { const x1 = o.x + o.w, y1 = o.y + o.w; return [flatP(o.x, o.y, o.h), flatP(x1, o.y, o.h), flatP(x1, o.y, 0), flatP(x1, y1, 0), flatP(o.x, y1, 0), flatP(o.x, y1, o.h)]; });
+    for (let v = b.h - .05; v > 0; v -= .1) {
+      if ([.06, .3, .6].some(u => { const [px, py] = flatP(b.x + u * b.w, b.y + b.w, v); return front.some(q => inPoly(px, py, q)); })) return v + .05;
     }
-    // Last resort: trim any line that still overruns, and mark that text is missing.
-    g.font = font(best.size);
-    best.ls = best.ls.map((l, i) => {
-      const more = best.cut && i === best.ls.length - 1;
-      if (!more && g.measureText(l).width <= along * FS) return l;
-      let t = l.replace(/\u2026$/, "");
-      while (t.length > 1 && g.measureText(t + "\u2026").width > along * FS) t = t.slice(0, -1);
-      return t.trimEnd() + "\u2026";
-    });
+    return 0;
+  }
+  // Breaks a name into n lines, at spaces and after hyphens, keeping the longest line as short as it can be.
+  function split(g, parts, n) {
+    const join = (i, j) => parts.slice(i, j).join("").trim(), memo = new Map();
+    const best = (i, k) => {
+      if (k === 1) { const l = join(i); return { max: g.measureText(l).width, ls: [l] }; }
+      const key = i + ":" + k; if (memo.has(key)) return memo.get(key);
+      let out = null;
+      for (let j = i + 1; j <= parts.length - k + 1; j++) {
+        const l = join(i, j), rest = best(j, k - 1), max = Math.max(g.measureText(l).width, rest.max);
+        if (!out || max < out.max) out = { max, ls: [l, ...rest.ls] };
+      }
+      memo.set(key, out); return out;
+    };
+    return best(0, n);
+  }
+  // Picks the number of lines that allows the largest lettering, then stretches the letters to take up spare width.
+  // Zoomed out, a name is cut harder rather than shrunk when little of the wall shows.
+  function fitName(g, b, along, across, flat) {
+    const full = z >= FULL, key = (full ? "full" : "short") + ":" + b.i;
+    if (fit4.has(key)) return fit4.get(key);
+    g.font = font(10);
+    const lay = (text, most) => {
+      const parts = text.match(/[^ -]+[- ]?|[- ]/g);
+      let out = null;
+      for (let n = 1; n <= Math.min(parts.length, most); n++) {
+        const { max, ls } = split(g, parts, n), size = Math.min(across / (n * 1.08), along * FS * 10 / max);
+        if (!out || size >= out.size * .97) out = { size, ls, width: max * size / 10 / FS };
+      }
+      return out;
+    };
+    let best;
+    if (full) best = lay(b.t.name, 5);
+    else for (const len of [18, 14, 11, 8]) { best = lay(shortName(b.t.name, len), 3); if (best.size >= (flat ? across / 4.6 : across / 2.16 * .78)) break; }
+    best.stretch = Math.min(flat ? 1.25 : 1.6, across / (best.ls.length * 1.08 * best.size));
     fit4.set(key, best); return best;
   }
   function label(g, b, color) {
     if (z < .45) return;
-    const flat = !b.h, spill = .36, along = flat ? (b.w + spill) * FX - 4 : b.h * HZ - 7, across = (flat ? b.w * FY : b.w * FX) - 4;
-    const { size, ls } = fitName(g, b, along, across), lh = size * 1.12, k = z * dpr / FS;
-    const [ex, ey] = flat ? P(b.x - spill / 2, b.y) : P(b.x + b.w, b.y + b.w, b.h);
+    if (b.h && b.hidden === undefined) b.hidden = hiddenTo(b);
+    const flat = !b.h || roofed(b), spill = b.h ? 0 : .36, along = flat ? (b.w + spill) * FX - 4 : Math.min(b.h * HZ - 7, Math.max(58, (b.h - b.hidden) * HZ - 5)), across = (flat ? b.w * FY : b.w * FX) - 4;
+    const { size, ls, width, stretch } = fitName(g, b, along, across, flat), lh = size * 1.08, k = z * dpr / FS, kk = k * stretch;
+    const [ex, ey] = flat ? P(b.x - spill / 2, b.y, b.h) : P(b.x, b.y + b.w);
     g.save();
-    if (flat) g.setTransform(AX / FX * k, AY / FX * k, -BX / FY * k, BY / FY * k, ex * dpr, ey * dpr);
-    else g.setTransform(0, k, -AX / FX * k, -AY / FX * k, ex * dpr, ey * dpr);
+    if (flat) g.setTransform(AX / FX * k, AY / FX * k, -BX / FY * kk, BY / FY * kk, ex * dpr, ey * dpr);
+    else g.setTransform(0, -k, AX / FX * kk, AY / FX * kk, ex * dpr, ey * dpr);
     g.font = font(size); g.fillStyle = color; g.textBaseline = "middle"; g.textAlign = flat ? "center" : "left";
-    const top = (across + 4 - ls.length * lh) / 2;
-    ls.forEach((l, i) => g.fillText(l, (flat ? (along + 4) / 2 : 3.5) * FS, (top + lh * (i + .5)) * FS));
+    const top = ((across + 4) / stretch - ls.length * lh) / 2;
+    ls.forEach((l, i) => g.fillText(l, (flat ? (along + 4) / 2 : b.h * HZ - 3.5 - width) * FS, (top + lh * (i + .5)) * FS));
     g.restore();
   }
   const inkOn = (hexColor, f) => { const [r, gg, bb] = hex(hexColor); return (r * .299 + gg * .587 + bb * .114) * f > 125 ? "#14110d" : "rgba(248,244,233,.96)"; };
@@ -435,7 +451,6 @@ function City(host, opt) {
     const mat = cby === "maturity";
     poly(g, [P(x, y1), P(x1, y1), P(x1, y1, h), P(x, y1, h)], sh(base, mat ? .8 : .5)); poly(g, [P(x1, y), P(x1, y1), P(x1, y1, h), P(x1, y, h)], sh(base, mat ? .56 : .32));
     if (z > 0.55) win(g, b, x1, y, x1, y1, h, 1, !mat && base !== DIM);
-    label(g, b, base === DIM ? "rgba(196,201,212,.66)" : inkOn(base, mat ? .8 : .5));
     poly(g, T, sh(base, mat ? 1 : .9));
     if ((cby === "family" || cby === "case") && TEX[b.f] && base !== DIM) hatch(g, T, TEX[b.f] === "cross", TEX[b.f] === "cross" ? "rgba(16,18,24,.5)" : null);
     const edge = hv ? "rgba(240,244,250,.95)" : "rgba(0,0,0,.6)";
@@ -445,6 +460,7 @@ function City(host, opt) {
     g.strokeStyle = hv ? edge : "rgba(0,0,0,.4)"; g.lineWidth = hv ? 1.2 : .7; g.stroke();
     if (st) mark(g, b, st);
     else if (b.s.tentative) { g.setLineDash([3, 2]); poly(g, T, null, mat ? "#f6f1e4" : "#e0a040", 1.4); g.setLineDash([]); }
+    label(g, b, base === DIM ? "rgba(196,201,212,.66)" : inkOn(base, roofed(b) ? (mat ? 1 : .9) : (mat ? .8 : .5)));
   }
   function render() {
     const g = sx; g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -490,7 +506,7 @@ function City(host, opt) {
     B.forEach(b => {
       if (!b.s.prevalence || !b.h) return;
       if (colorOf(b) === DIM) return;
-      const prev = b.s.prevalence === "Prevalent", cx = b.x + b.w / 2, cy = b.y + b.w / 2, top = P(cx, cy, b.h + (prev ? .42 : .24));
+      const prev = b.s.prevalence === "Prevalent", cx = b.x + (roofed(b) ? .14 : b.w / 2), cy = b.y + (roofed(b) ? .14 : b.w / 2), top = P(cx, cy, b.h + (prev ? .42 : .24));
       ctx.strokeStyle = "rgba(150,155,165,.85)"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(...P(cx, cy, b.h)); ctx.lineTo(...top); ctx.stroke();
       const a = reduce ? .85 : prev ? .5 + .5 * Math.sin(t / 380 + b.i) : (Math.sin(t / 700 + b.i) > .2 ? .95 : .15), col = prev ? "255,48,36" : "255,170,40", r = (prev ? 11 : 8) * Math.max(.6, Math.min(z, 2));
       const gr = ctx.createRadialGradient(top[0], top[1], 0, top[0], top[1], r); gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`);
@@ -577,7 +593,7 @@ function City(host, opt) {
     else if (cby === "family") items = fams.map(f => `<div>${sw(FAMC[f], TEX[f])}${esc(SHORT[f])} <span class="cv-dim">“${esc(DIST[f].name)}”</span></div>`).join("");
     else if (cby === "maturity") items = LV.map((n, i) => `<div><span class="sw sw-lv" style="background:${MATC[i]};height:${[3, 6, 10, 18][i]}px"></span>${esc(n || "No documented case yet")} (${B.filter(b => LVI(b.s) === i).length})</div>`).join("");
     else items = Object.keys(BRC).map(k => `<div>${sw(BRC[k])}${esc(k + ": " + BRN[k])}</div>`).join("");
-    host.querySelector("#cleg").innerHTML = `<details${legOpen ? " open" : ""} id="clegd"><summary>Legend</summary>${items}<details${legHow ? " open" : ""} id="chow"><summary>How to read a building</summary><div class="cv-enc">Height: documented cases, with a step up for Seen in the wild and for Prevalent<br>Name: down the front of the building, in full when you zoom in<br>${cby === "maturity" ? "" : "Lit windows: share of rows that are evidence<br>"}<span style="color:#ff5a4a">&#9679;</span> pulsing beacon: Prevalent<br><span style="color:#ffaa28">&#9679;</span> blinking beacon: prevalence pending review<br>Empty lot: no documented case yet; low blocks mean rows exist but none is evidence</div></details></details>`;
+    host.querySelector("#cleg").innerHTML = `<details${legOpen ? " open" : ""} id="clegd"><summary>Legend</summary>${items}<details${legHow ? " open" : ""} id="chow"><summary>How to read a building</summary><div class="cv-enc">Height: proportional to documented cases<br>Name: up the front of the building, or on the roof of a short one; in full when you zoom in<br>${cby === "maturity" ? "" : "Lit windows: share of rows that are evidence<br>"}<span style="color:#ff5a4a">&#9679;</span> pulsing beacon: Prevalent<br><span style="color:#ffaa28">&#9679;</span> blinking beacon: prevalence pending review<br>Empty lot: no documented case yet; low blocks mean rows exist but none is evidence</div></details></details>`;
     host.querySelector("#chow").ontoggle = e => { e.stopPropagation(); legHow = e.target.open; };
     host.querySelector("#clegd").ontoggle = e => { if (e.target.id === "clegd") legOpen = e.target.open; };
   }
